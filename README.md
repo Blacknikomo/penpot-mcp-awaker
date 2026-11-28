@@ -80,6 +80,12 @@ npm run check
 npm run dist
 ```
 
+To build an app that opens the self-hosted Penpot at `http://localhost:9001/` by default:
+
+```sh path=null start=null
+npm run dist:local
+```
+
 Build artifacts are written to `dist/` and are intentionally not tracked by git.
 
 ## Configuration
@@ -101,6 +107,17 @@ Example:
   "autoConnectPlugin": true,
   "preventDisplaySleep": false
 }
+```
+
+### Self-hosted Penpot (`--url`)
+
+Pass `--url` to open a different Penpot instance, e.g. a self-hosted one running in Docker. It
+overrides `config.json` and `PENPOT_URL`. A missing scheme defaults to `http://` for local hosts
+and `https://` otherwise.
+
+```sh path=null start=null
+npm start -- --url localhost:9001
+open -a "dist/mac-arm64/Penpot Awaker.app" --args --url localhost:9001
 ```
 
 Defaults and timing parameters live in `src/config.js`. Environment overrides are also supported:

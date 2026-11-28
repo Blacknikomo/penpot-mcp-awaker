@@ -3,8 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-// Defaults. Every key can be overridden by <userData>/config.json or by an
-// environment variable (see ENV_MAP).
+// Defaults. Every key can be overridden by <userData>/config.json, by an
+// environment variable (see ENV_MAP) or by a command-line flag (see ARG_MAP).
 const DEFAULTS = {
   // Where Penpot lives. The last visited Penpot URL is restored on start-up.
   penpotUrl: 'https://design.penpot.app/',
@@ -48,14 +48,52 @@ const ENV_MAP = {
   PREVENT_DISPLAY_SLEEP: 'preventDisplaySleep',
 };
 
+const ARG_MAP = {
+  url: 'penpotUrl',
+};
+
+// Accept "localhost:9001" as well as full URLs; local hosts default to http.
+function normalizeUrl(value) {
+  let url = String(value).trim();
+  if (!/^[a-z][a-z\d+.-]*:\/\//i.test(url)) {
+    const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(url);
+    url = `${local ? 'http' : 'https'}://${url}`;
+  }
+  return new URL(url).href;
+}
+
+// Reads "--name value" and "--name=value" flags listed in ARG_MAP.
+function parseArgs(argv) {
+  const result = {};
+  for (let i = 0; i < argv.length; i++) {
+    const match = /^--([\w-]+)(?:=(.*))?$/.exec(argv[i]);
+    if (!match || !(match[1] in ARG_MAP)) continue;
+    const value = match[2] !== undefined ? match[2] : argv[++i];
+    if (value === undefined) throw new Error(`missing value for --${match[1]}`);
+    result[ARG_MAP[match[1]]] = value;
+  }
+  return result;
+}
+
 function coerce(value, like) {
   if (typeof like === 'boolean') return /^(1|true|yes|on)$/i.test(String(value));
   if (typeof like === 'number') return Number(value);
   return value;
 }
 
-function loadConfig(userDataDir) {
-  const config = { ...DEFAULTS };
+// A build can bake in its own Penpot URL via package.json "penpotUrl"
+// (see the dist:local script); config.json, env and flags still win.
+function buildDefaults() {
+  try {
+    const { penpotUrl } = require('../package.json');
+    return penpotUrl ? { penpotUrl } : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function loadConfig(userDataDir, argv = process.argv.slice(1)) {
+  const config = { ...DEFAULTS, ...buildDefaults() };
   const file = path.join(userDataDir, 'config.json');
   try {
     Object.assign(config, JSON.parse(fs.readFileSync(file, 'utf8')));
@@ -65,6 +103,8 @@ function loadConfig(userDataDir) {
   for (const [env, key] of Object.entries(ENV_MAP)) {
     if (process.env[env] !== undefined) config[key] = coerce(process.env[env], DEFAULTS[key]);
   }
+  Object.assign(config, parseArgs(argv));
+  config.penpotUrl = normalizeUrl(config.penpotUrl);
   config.configFile = file;
   return config;
 }
