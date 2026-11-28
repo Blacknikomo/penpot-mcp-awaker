@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "check": "node --check src/main.js && node --check src/preload.js && node --check src/config.js",
-    "dist": "electron-builder --mac --arm64"
+    "dist": "electron-builder --mac --arm64",
+    "dist:local": "electron-builder --mac --arm64 -c.extraMetadata.penpotUrl=http://localhost:9001/"
   },
   "devDependencies": {
     "electron": "^45.5.0",
