@@ -6,14 +6,18 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/config.js",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/config.js && node --check scripts/dist-local.js",
     "dist": "electron-builder --mac --arm64",
-    "dist:local": "electron-builder --mac --arm64 -c.extraMetadata.penpotUrl=http://localhost:9001/"
+    "dist:local": "node scripts/dist-local.js"
   },
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   },
+  "penpotUrl": "https://design.penpot.app/",
+  "penpotAllowedOrigins": [
+    "https://design.penpot.app/"
+  ],
   "productName": "Penpot Awaker",
   "build": {
     "appId": "app.penpot.awaker",

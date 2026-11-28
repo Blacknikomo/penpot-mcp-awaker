@@ -27,8 +27,42 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-const config = loadConfig(app.getPath('userData'));
+function getAppConfigFile() {
+  if (app.isPackaged) {
+    const bundleRoot = path.dirname(path.dirname(path.dirname(process.execPath)));
+    return path.join(bundleRoot, 'config.json');
+  }
+  return path.join(path.resolve(__dirname, '..'), 'config.json');
+}
+
+function isTrustedPenpotOrigin(origin) {
+  return penpotOrigins.has(origin);
+}
+
+function isTrustedPenpotUrl(url) {
+  try {
+    return isTrustedPenpotOrigin(new URL(url).origin);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isPenpotConfigScriptUrl(url) {
+  try {
+    const u = new URL(url);
+    return isTrustedPenpotOrigin(u.origin) && u.pathname === '/js/config.js';
+  } catch (_) {
+    return false;
+  }
+}
+
+const config = loadConfig(
+  getAppConfigFile(),
+  process.argv.slice(1),
+  [path.join(app.getPath('userData'), 'config.json')],
+);
 const penpotOrigin = new URL(config.penpotUrl).origin;
+const penpotOrigins = new Set(config.penpotAllowedOrigins);
 const pluginOrigin = new URL(config.mcpPluginManifestUrl).origin;
 const mcpSocket = new URL(config.mcpWebSocketUrl);
 const stateFile = path.join(app.getPath('userData'), 'state.json');
@@ -76,7 +110,7 @@ function log(...args) {
 function readSavedUrl() {
   try {
     const { lastUrl } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    if (lastUrl && new URL(lastUrl).origin === penpotOrigin) return lastUrl;
+    if (lastUrl && isTrustedPenpotUrl(lastUrl)) return lastUrl;
   } catch (_) {}
   return config.penpotUrl;
 }
@@ -84,7 +118,7 @@ function readSavedUrl() {
 let saveTimer = null;
 function rememberUrl(url) {
   try {
-    if (new URL(url).origin !== penpotOrigin) return;
+    if (!isTrustedPenpotUrl(url)) return;
   } catch (_) {
     return;
   }
@@ -109,7 +143,7 @@ function withTimeout(promise, ms) {
 }
 
 function isOnWorkspace(href) {
-  return typeof href === 'string' && href.startsWith(penpotOrigin) && href.includes('workspace');
+  return typeof href === 'string' && isTrustedPenpotUrl(href) && href.includes('workspace');
 }
 
 function isMcpSocket(url) {
@@ -182,7 +216,7 @@ function reloadPage(reason, { kill = false } = {}) {
     try { wc.forcefullyCrashRenderer(); } catch (_) {}
   }
   const url = wc.getURL() || readSavedUrl();
-  if (kill || !url.startsWith(penpotOrigin)) wc.loadURL(url.startsWith(penpotOrigin) ? url : readSavedUrl());
+  if (kill || !isTrustedPenpotUrl(url)) wc.loadURL(isTrustedPenpotUrl(url) ? url : readSavedUrl());
   else wc.reload();
 }
 
@@ -320,14 +354,45 @@ function updateTitle() {
 function isTrustedOrigin(url) {
   try {
     const { origin } = new URL(url);
-    return origin === penpotOrigin || origin === pluginOrigin;
+    return isTrustedPenpotOrigin(origin) || origin === pluginOrigin;
   } catch (_) {
     return false;
   }
 }
 
+function installPenpotConfigRewrite(ses) {
+  if (ses.__penpotConfigRewriteInstalled) return;
+  ses.__penpotConfigRewriteInstalled = true;
+  for (const scheme of ['http', 'https']) {
+    ses.protocol.handle(scheme, async (request) => {
+      const upstream = await ses.fetch(request, { bypassCustomProtocolHandlers: true });
+      if (!isPenpotConfigScriptUrl(request.url)) return upstream;
+
+      try {
+        const requestOrigin = new URL(request.url).origin;
+        const source = await upstream.text();
+        const rewritten = source.replace(
+          /var penpotPublicURI = "[^"]*";/g,
+          `var penpotPublicURI = ${JSON.stringify(requestOrigin)};`,
+        );
+        const headers = new Headers(upstream.headers);
+        headers.delete('content-length');
+        return new Response(rewritten, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers,
+        });
+      } catch (err) {
+        log(`could not rewrite penpot config for ${request.url}: ${err.message}`);
+        return upstream;
+      }
+    });
+  }
+}
+
 function createWindow() {
   const ses = session.fromPartition('persist:penpot');
+  installPenpotConfigRewrite(ses);
   ses.setPermissionRequestHandler((_wc, _permission, callback, details) => {
     callback(isTrustedOrigin(details.requestingUrl || ''));
   });
@@ -353,7 +418,7 @@ function createWindow() {
   wc.setBackgroundThrottling(false);
 
   wc.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(penpotOrigin)) wc.loadURL(url);
+    if (isTrustedPenpotUrl(url)) wc.loadURL(url);
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -439,7 +504,8 @@ function buildMenu() {
         },
         { type: 'separator' },
         { label: 'Open Log File', click: () => shell.openPath(logFile) },
-        { label: 'Open Config Folder', click: () => shell.openPath(app.getPath('userData')) },
+        { label: 'Open Config File', click: () => shell.openPath(config.configFile) },
+        { label: 'Open Config Folder', click: () => shell.openPath(path.dirname(config.configFile)) },
       ],
     },
     { role: 'windowMenu' },
@@ -478,6 +544,7 @@ app.whenReady().then(() => {
   createWindow();
   setInterval(heartbeat, config.heartbeatIntervalMs);
   log(`started; penpot=${config.penpotUrl} plugin=${config.mcpPluginManifestUrl} ws=${config.mcpWebSocketUrl}`);
+  if (config.penpotAllowedOrigins.length > 1) log(`trusted penpot origins: ${config.penpotAllowedOrigins.join(', ')}`);
 });
 
 app.on('activate', () => { if (!win) createWindow(); });

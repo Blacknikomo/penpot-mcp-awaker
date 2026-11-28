@@ -80,27 +80,44 @@ npm run check
 npm run dist
 ```
 
-To build an app that opens the self-hosted Penpot at `http://localhost:9001/` by default:
+To build an app with self-hosted Penpot defaults baked in:
 
 ```sh path=null start=null
 npm run dist:local
+```
+
+`dist:local` reads `.env` from the repo root. Keep that file local; it is git-ignored and meant
+for machine-specific addresses. Start from `.env.example`.
+
+Example:
+
+```dotenv path=null start=null
+PENPOT_URL=http://localhost:9001/
+PENPOT_ALLOWED_ORIGINS=http://localhost:9001,http://vpn-hostname:9001
+MCP_PLUGIN_MANIFEST_URL=http://localhost:4400/manifest.json
+MCP_WEBSOCKET_URL=ws://localhost:4402
 ```
 
 Build artifacts are written to `dist/` and are intentionally not tracked by git.
 
 ## Configuration
 
-Create `config.json` in the app user-data folder:
+Create `config.json` alongside the app:
 
-- macOS: `~/Library/Application Support/penpot-electron-awaker/config.json`
+- from source: `config.json` in the repository root
+- packaged on macOS: `Penpot Awaker.app/config.json`
 
-You can also open that folder from **Awaker → Open Config Folder**.
+The app still falls back to the old macOS location `~/Library/Application Support/penpot-electron-awaker/config.json`
+if no app-local config exists yet. You can open the active config via **Awaker → Open Config File**.
 
 Example:
 
 ```json path=null start=null
 {
   "penpotUrl": "https://design.penpot.app/",
+  "penpotAllowedOrigins": [
+    "https://design.penpot.app"
+  ],
   "mcpPluginManifestUrl": "http://localhost:4400/manifest.json",
   "mcpWebSocketUrl": "ws://localhost:4402",
   "autoOpenPlugin": true,
@@ -121,8 +138,28 @@ open -a "dist/mac-arm64/Penpot Awaker.app" --args --url localhost:9001
 ```
 
 Defaults and timing parameters live in `src/config.js`. Environment overrides are also supported:
-`PENPOT_URL`, `MCP_PLUGIN_MANIFEST_URL`, `MCP_WEBSOCKET_URL`, `AUTO_OPEN_PLUGIN`,
+`PENPOT_URL`, `PENPOT_ALLOWED_ORIGINS`, `MCP_PLUGIN_MANIFEST_URL`, `MCP_WEBSOCKET_URL`, `AUTO_OPEN_PLUGIN`,
 `AUTO_CONNECT_PLUGIN`, and `PREVENT_DISPLAY_SLEEP`.
+
+### Multiple trusted Penpot origins
+
+If your Penpot instance redirects between addresses such as `http://localhost:9001` and a VPN or
+Tailscale hostname, keep one as `penpotUrl` and list all acceptable origins in
+`penpotAllowedOrigins`. The app will then trust redirects, restore saved URLs, and reload the page
+without forcing everything back to a single origin.
+
+```json path=null start=null
+{
+  "penpotUrl": "http://localhost:9001/",
+  "penpotAllowedOrigins": [
+    "http://localhost:9001",
+    "http://vpn-hostname:9001"
+  ]
+}
+```
+
+You can also set the list from the environment with a comma-separated
+`PENPOT_ALLOWED_ORIGINS`.
 
 ## Recovery rules
 

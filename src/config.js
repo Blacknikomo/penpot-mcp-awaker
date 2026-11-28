@@ -8,6 +8,8 @@ const path = require('path');
 const DEFAULTS = {
   // Where Penpot lives. The last visited Penpot URL is restored on start-up.
   penpotUrl: 'https://design.penpot.app/',
+  // Additional Penpot origins the app should trust for redirects / navigation.
+  penpotAllowedOrigins: [],
 
   // Penpot MCP plugin (https://github.com/penpot/penpot-mcp).
   mcpPluginManifestUrl: 'http://localhost:4400/manifest.json',
@@ -41,6 +43,7 @@ const DEFAULTS = {
 
 const ENV_MAP = {
   PENPOT_URL: 'penpotUrl',
+  PENPOT_ALLOWED_ORIGINS: 'penpotAllowedOrigins',
   MCP_PLUGIN_MANIFEST_URL: 'mcpPluginManifestUrl',
   MCP_WEBSOCKET_URL: 'mcpWebSocketUrl',
   AUTO_OPEN_PLUGIN: 'autoOpenPlugin',
@@ -76,36 +79,66 @@ function parseArgs(argv) {
 }
 
 function coerce(value, like) {
+  if (Array.isArray(like)) return String(value).split(',').map((item) => item.trim()).filter(Boolean);
   if (typeof like === 'boolean') return /^(1|true|yes|on)$/i.test(String(value));
   if (typeof like === 'number') return Number(value);
   return value;
+}
+
+function normalizeOrigin(value) {
+  return normalizeUrl(value).replace(/\/$/, '');
 }
 
 // A build can bake in its own Penpot URL via package.json "penpotUrl"
 // (see the dist:local script); config.json, env and flags still win.
 function buildDefaults() {
   try {
-    const { penpotUrl } = require('../package.json');
-    return penpotUrl ? { penpotUrl } : {};
+    const {
+      penpotUrl,
+      penpotAllowedOrigins,
+      mcpPluginManifestUrl,
+      mcpWebSocketUrl,
+    } = require('../package.json');
+    const config = {};
+    if (penpotUrl) config.penpotUrl = penpotUrl;
+    if (penpotAllowedOrigins !== undefined) {
+      config.penpotAllowedOrigins = Array.isArray(penpotAllowedOrigins)
+        ? penpotAllowedOrigins
+        : String(penpotAllowedOrigins).split(',').map((item) => item.trim()).filter(Boolean);
+    }
+    if (mcpPluginManifestUrl) config.mcpPluginManifestUrl = mcpPluginManifestUrl;
+    if (mcpWebSocketUrl) config.mcpWebSocketUrl = mcpWebSocketUrl;
+    return config;
   } catch (_) {
     return {};
   }
 }
 
-function loadConfig(userDataDir, argv = process.argv.slice(1)) {
+function loadConfig(configFile, argv = process.argv.slice(1), fallbackFiles = []) {
   const config = { ...DEFAULTS, ...buildDefaults() };
-  const file = path.join(userDataDir, 'config.json');
-  try {
-    Object.assign(config, JSON.parse(fs.readFileSync(file, 'utf8')));
-  } catch (err) {
-    if (err.code !== 'ENOENT') console.error(`[awaker] ignoring invalid ${file}:`, err.message);
+  let loadedFile = null;
+  for (const file of [configFile, ...fallbackFiles]) {
+    try {
+      Object.assign(config, JSON.parse(fs.readFileSync(file, 'utf8')));
+      loadedFile = file;
+      break;
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.error(`[awaker] ignoring invalid ${file}:`, err.message);
+    }
   }
   for (const [env, key] of Object.entries(ENV_MAP)) {
     if (process.env[env] !== undefined) config[key] = coerce(process.env[env], DEFAULTS[key]);
   }
   Object.assign(config, parseArgs(argv));
   config.penpotUrl = normalizeUrl(config.penpotUrl);
-  config.configFile = file;
+  config.penpotAllowedOrigins = [
+    ...new Set([
+      normalizeOrigin(config.penpotUrl),
+      ...(Array.isArray(config.penpotAllowedOrigins) ? config.penpotAllowedOrigins : [])
+        .map(normalizeOrigin),
+    ]),
+  ];
+  config.configFile = loadedFile || configFile;
   return config;
 }
 
