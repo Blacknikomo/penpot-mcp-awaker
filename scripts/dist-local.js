@@ -62,6 +62,9 @@ function main() {
     `-c.extraMetadata.penpotUrl=${penpotUrl}`,
     `-c.extraMetadata.penpotAllowedOrigins=${penpotAllowedOrigins.join(',')}`,
   ];
+  if (localConfig.PENPOT_STARTUP_DOCS) {
+    args.push(`-c.extraMetadata.startupDocs=${requireString(localConfig.PENPOT_STARTUP_DOCS, 'PENPOT_STARTUP_DOCS')}`);
+  }
 
   if (localConfig.MCP_PLUGIN_MANIFEST_URL) {
     args.push(`-c.extraMetadata.mcpPluginManifestUrl=${requireString(localConfig.MCP_PLUGIN_MANIFEST_URL, 'MCP_PLUGIN_MANIFEST_URL')}`);

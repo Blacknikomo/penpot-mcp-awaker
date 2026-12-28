@@ -10,6 +10,8 @@ const DEFAULTS = {
   penpotUrl: 'https://design.penpot.app/',
   // Additional Penpot origins the app should trust for redirects / navigation.
   penpotAllowedOrigins: [],
+  // Optional Penpot workspace/doc locations to open on startup.
+  startupDocs: [],
 
   // Penpot MCP plugin (https://github.com/penpot/penpot-mcp).
   mcpPluginManifestUrl: 'http://localhost:4400/manifest.json',
@@ -44,6 +46,7 @@ const DEFAULTS = {
 const ENV_MAP = {
   PENPOT_URL: 'penpotUrl',
   PENPOT_ALLOWED_ORIGINS: 'penpotAllowedOrigins',
+  PENPOT_STARTUP_DOCS: 'startupDocs',
   MCP_PLUGIN_MANIFEST_URL: 'mcpPluginManifestUrl',
   MCP_WEBSOCKET_URL: 'mcpWebSocketUrl',
   AUTO_OPEN_PLUGIN: 'autoOpenPlugin',
@@ -96,6 +99,7 @@ function buildDefaults() {
     const {
       penpotUrl,
       penpotAllowedOrigins,
+      startupDocs,
       mcpPluginManifestUrl,
       mcpWebSocketUrl,
     } = require('../package.json');
@@ -105,6 +109,11 @@ function buildDefaults() {
       config.penpotAllowedOrigins = Array.isArray(penpotAllowedOrigins)
         ? penpotAllowedOrigins
         : String(penpotAllowedOrigins).split(',').map((item) => item.trim()).filter(Boolean);
+    }
+    if (startupDocs !== undefined) {
+      config.startupDocs = Array.isArray(startupDocs)
+        ? startupDocs
+        : String(startupDocs).split(',').map((item) => item.trim()).filter(Boolean);
     }
     if (mcpPluginManifestUrl) config.mcpPluginManifestUrl = mcpPluginManifestUrl;
     if (mcpWebSocketUrl) config.mcpWebSocketUrl = mcpWebSocketUrl;
@@ -138,6 +147,9 @@ function loadConfig(configFile, argv = process.argv.slice(1), fallbackFiles = []
         .map(normalizeOrigin),
     ]),
   ];
+  config.startupDocs = (Array.isArray(config.startupDocs) ? config.startupDocs : [])
+    .map((item) => String(item).trim())
+    .filter(Boolean);
   config.configFile = loadedFile || configFile;
   return config;
 }

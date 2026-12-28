@@ -161,6 +161,20 @@ without forcing everything back to a single origin.
 You can also set the list from the environment with a comma-separated
 `PENPOT_ALLOWED_ORIGINS`.
 
+### Multiple startup documents
+
+You can bake a default set of Penpot documents into the app for local builds. When present, the app
+opens those documents on startup if no `--doc` arguments were provided explicitly.
+
+For `dist:local`, set `PENPOT_STARTUP_DOCS` in `.env` as a comma-separated list of query strings or
+URLs:
+
+```dotenv path=null start=null
+PENPOT_STARTUP_DOCS=screen=workspace&team-id=...&file-id=...&page-id=...,screen=workspace&team-id=...&file-id=...&page-id=...
+```
+
+At runtime you can still override the baked defaults with explicit `--doc` arguments.
+
 ## Recovery rules
 
 - renderer crash or unresponsive renderer → reload;
@@ -176,3 +190,34 @@ You can also set the list from the environment with a comma-separated
   connect button the app can find.
 - Idle sleep can be prevented, but closing the laptop lid will still sleep the machine.
 - If the MCP server itself is not running, the app waits instead of endlessly reloading the page.
+
+### Current MCP limitation on older Penpot versions
+
+Opening multiple documents in the awaker does **not** guarantee that all of them can stay connected
+to MCP at the same time.
+
+On the self-hosted Penpot stack this project was tested against (`2.19.5`), MCP still behaves as a
+single active plugin connection per user token:
+
+- connecting MCP in one Penpot tab can disconnect the previously connected tab;
+- multiple awake Penpot tabs are still useful for quick switching and keeping documents loaded;
+- only one of those tabs can reliably own the MCP connection at a time.
+
+That means the awaker can keep several Penpot documents alive in one app, but simultaneous
+multi-document MCP control depends on the Penpot/MCP version, not only on Electron.
+
+### Upgrade path for real multi-session MCP support
+
+If you want two or more Penpot tabs connected to MCP simultaneously, upgrade the Penpot side as
+well as the awaker:
+
+1. Upgrade your self-hosted Penpot deployment to a release that includes upstream multi-session /
+   multi-file MCP support.
+2. Upgrade the local MCP server and plugin to the **matching** release line for that Penpot
+   version. Avoid mixing a newer server with an older Penpot frontend/plugin or vice versa.
+3. Rebuild or reconfigure the awaker against the upgraded local endpoints if their URLs changed.
+4. After the upgrade, connect MCP in each Penpot tab you want available and use the reported
+   session IDs when your MCP client needs to target a specific open document.
+
+In other words: the awaker can keep multiple tabs awake today, but true simultaneous MCP sessions
+require a newer Penpot + MCP stack underneath it.
