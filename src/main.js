@@ -22,6 +22,20 @@ app.commandLine.appendSwitch('disable-features', [
   'BackForwardCache',
 ].join(','));
 
+// Plain-http Penpot hosts other than loopback are not "secure contexts", so
+// Chromium hides crypto.subtle there and the built-in MCP plugin cannot finish
+// its handshake. Treat the configured Penpot hosts as secure.
+function insecurePenpotOrigins() {
+  const origins = new Set();
+  for (const value of [config.penpotUrl, ...config.penpotAllowedOrigins, ...config.penpotHosts.map((h) => h.url)]) {
+    try {
+      const u = new URL(value);
+      if (u.protocol === 'http:' && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(u.hostname)) origins.add(u.origin);
+    } catch (_) {}
+  }
+  return [...origins];
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
@@ -62,6 +76,10 @@ const config = loadConfig(
   [path.join(app.getPath('userData'), 'config.json')],
 );
 const penpotOrigins = new Set(config.penpotAllowedOrigins);
+const secureOverrides = insecurePenpotOrigins();
+if (secureOverrides.length) {
+  app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', secureOverrides.join(','));
+}
 const pluginOrigin = new URL(config.mcpPluginManifestUrl).origin;
 const mcpSocket = new URL(config.mcpWebSocketUrl);
 const stateFile = path.join(app.getPath('userData'), 'state.json');
@@ -768,6 +786,7 @@ app.whenReady().then(() => {
   openDocumentWindows(launchUrls);
   log(`started; penpot=${config.penpotUrl}${activeHost ? ` host=${activeHost.name}` : ''} plugin=${config.mcpPluginManifestUrl} ws=${config.mcpWebSocketUrl}`);
   if (requestedLaunchUrls.length > 1) log(`opening ${requestedLaunchUrls.length} Penpot documents in one app instance`);
+  if (secureOverrides.length) log(`treated as secure: ${secureOverrides.join(', ')}`);
   if (config.penpotAllowedOrigins.length > 1) log(`trusted penpot origins: ${config.penpotAllowedOrigins.join(', ')}`);
 });
 
