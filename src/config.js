@@ -10,6 +10,9 @@ const DEFAULTS = {
   penpotUrl: 'https://design.penpot.app/',
   // Additional Penpot origins the app should trust for redirects / navigation.
   penpotAllowedOrigins: [],
+  // Named addresses of one Penpot instance ("name=url"), switchable from the
+  // Awaker → Penpot Host menu. The first one is the default.
+  penpotHosts: [],
   // Optional Penpot workspace/doc locations to open on startup.
   startupDocs: [],
 
@@ -46,6 +49,7 @@ const DEFAULTS = {
 const ENV_MAP = {
   PENPOT_URL: 'penpotUrl',
   PENPOT_ALLOWED_ORIGINS: 'penpotAllowedOrigins',
+  PENPOT_HOSTS: 'penpotHosts',
   PENPOT_STARTUP_DOCS: 'startupDocs',
   MCP_PLUGIN_MANIFEST_URL: 'mcpPluginManifestUrl',
   MCP_WEBSOCKET_URL: 'mcpWebSocketUrl',
@@ -89,7 +93,35 @@ function coerce(value, like) {
 }
 
 function normalizeOrigin(value) {
-  return normalizeUrl(value).replace(/\/$/, '');
+  return new URL(normalizeUrl(value)).origin;
+}
+
+function splitList(value) {
+  return Array.isArray(value)
+    ? value
+    : String(value).split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+// "vpn=http://host:9001/" or { name, url } -> { name, url, origin }.
+function parseHosts(value) {
+  const hosts = [];
+  for (const item of splitList(value || [])) {
+    let name;
+    let url;
+    if (item && typeof item === 'object') {
+      ({ name, url } = item);
+    } else {
+      const match = /^([^=]+)=(.+)$/.exec(String(item));
+      if (!match) throw new Error(`invalid penpotHosts entry "${item}", expected name=url`);
+      [, name, url] = match;
+    }
+    name = String(name || '').trim();
+    if (!name || !url) throw new Error(`invalid penpotHosts entry ${JSON.stringify(item)}`);
+    if (hosts.some((host) => host.name === name)) throw new Error(`duplicate penpotHosts name "${name}"`);
+    const href = normalizeUrl(url);
+    hosts.push({ name, url: href, origin: new URL(href).origin });
+  }
+  return hosts;
 }
 
 // A build can bake in its own Penpot URL via package.json "penpotUrl"
@@ -99,6 +131,7 @@ function buildDefaults() {
     const {
       penpotUrl,
       penpotAllowedOrigins,
+      penpotHosts,
       startupDocs,
       mcpPluginManifestUrl,
       mcpWebSocketUrl,
@@ -110,6 +143,7 @@ function buildDefaults() {
         ? penpotAllowedOrigins
         : String(penpotAllowedOrigins).split(',').map((item) => item.trim()).filter(Boolean);
     }
+    if (penpotHosts !== undefined) config.penpotHosts = splitList(penpotHosts);
     if (startupDocs !== undefined) {
       config.startupDocs = Array.isArray(startupDocs)
         ? startupDocs
@@ -138,11 +172,16 @@ function loadConfig(configFile, argv = process.argv.slice(1), fallbackFiles = []
   for (const [env, key] of Object.entries(ENV_MAP)) {
     if (process.env[env] !== undefined) config[key] = coerce(process.env[env], DEFAULTS[key]);
   }
-  Object.assign(config, parseArgs(argv));
+  const args = parseArgs(argv);
+  Object.assign(config, args);
+  // An explicit --url pins the address and turns host switching off.
+  config.urlFromArgs = 'penpotUrl' in args;
+  config.penpotHosts = parseHosts(config.penpotHosts);
   config.penpotUrl = normalizeUrl(config.penpotUrl);
   config.penpotAllowedOrigins = [
     ...new Set([
       normalizeOrigin(config.penpotUrl),
+      ...config.penpotHosts.map((host) => host.origin),
       ...(Array.isArray(config.penpotAllowedOrigins) ? config.penpotAllowedOrigins : [])
         .map(normalizeOrigin),
     ]),

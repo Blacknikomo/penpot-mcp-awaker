@@ -161,6 +161,26 @@ without forcing everything back to a single origin.
 You can also set the list from the environment with a comma-separated
 `PENPOT_ALLOWED_ORIGINS`.
 
+### Switching between addresses of one Penpot (`penpotHosts`)
+
+When one Penpot instance is reachable under several names (for example `localhost` on the Mac and
+a Tailscale hostname), list them as `name=url` pairs. The first one is the default:
+
+```dotenv path=null start=null
+PENPOT_HOSTS=vpn=http://vpn-hostname:9001/,localhost=http://localhost:9001/
+```
+
+or in `config.json`: `"penpotHosts": ["vpn=http://vpn-hostname:9001/", "localhost=http://localhost:9001/"]`.
+
+Pick the address in **Awaker → Penpot Host**. The choice is saved in `state.json` and the open
+windows reload on the same path under the new host. Every Penpot URL (saved URL, startup documents,
+reloads, links) is moved onto the chosen host, because Penpot keeps the login per host name. Sign in
+once on each host.
+
+Penpot builds export download links from the server's `PENPOT_PUBLIC_URI`. On any other host the
+plugin export API returns empty files, so the menu marks those hosts "export unavailable" once the
+app has seen the server's public URI. An explicit `--url` turns host switching off.
+
 ### Multiple startup documents
 
 You can bake a default set of Penpot documents into the app for local builds. When present, the app

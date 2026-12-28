@@ -52,16 +52,35 @@ function requireOrigins(value) {
   return value.split(',').map((item, index) => requireString(item, `PENPOT_ALLOWED_ORIGINS[${index}]`));
 }
 
+function requireHosts(value) {
+  const hosts = value.split(',').map((item) => item.trim()).filter(Boolean);
+  hosts.forEach((item, index) => {
+    if (!/^[^=]+=.+$/.test(item)) throw new Error(`expected name=url for PENPOT_HOSTS[${index}]`);
+  });
+  if (hosts.length === 0) throw new Error('expected comma-separated name=url pairs in PENPOT_HOSTS');
+  return hosts;
+}
+
 function main() {
   const localConfig = readLocalConfig();
-  const penpotUrl = requireString(localConfig.PENPOT_URL, 'PENPOT_URL');
-  const penpotAllowedOrigins = requireOrigins(localConfig.PENPOT_ALLOWED_ORIGINS);
+  const penpotHosts = localConfig.PENPOT_HOSTS
+    ? requireHosts(localConfig.PENPOT_HOSTS)
+    : [];
+  // With PENPOT_HOSTS the first host is the default address; the app trusts
+  // every listed host, so PENPOT_URL and PENPOT_ALLOWED_ORIGINS become optional.
+  const penpotUrl = penpotHosts.length && !localConfig.PENPOT_URL
+    ? penpotHosts[0].slice(penpotHosts[0].indexOf('=') + 1)
+    : requireString(localConfig.PENPOT_URL, 'PENPOT_URL');
+  const penpotAllowedOrigins = penpotHosts.length && !localConfig.PENPOT_ALLOWED_ORIGINS
+    ? []
+    : requireOrigins(localConfig.PENPOT_ALLOWED_ORIGINS);
   const args = [
     '--mac',
     '--arm64',
     `-c.extraMetadata.penpotUrl=${penpotUrl}`,
     `-c.extraMetadata.penpotAllowedOrigins=${penpotAllowedOrigins.join(',')}`,
   ];
+  if (penpotHosts.length) args.push(`-c.extraMetadata.penpotHosts=${penpotHosts.join(',')}`);
   if (localConfig.PENPOT_STARTUP_DOCS) {
     args.push(`-c.extraMetadata.startupDocs=${requireString(localConfig.PENPOT_STARTUP_DOCS, 'PENPOT_STARTUP_DOCS')}`);
   }

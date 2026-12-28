@@ -69,6 +69,68 @@ const logFile = path.join(app.getPath('userData'), 'awaker.log');
 const windowControllers = new Set();
 const tabbingIdentifier = 'penpot-awaker-documents';
 
+// --- persisted state (last visited URL, chosen Penpot host) -------------------
+
+function readState() {
+  try {
+    const value = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    return value && typeof value === 'object' ? value : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeState(patch) {
+  try {
+    fs.writeFileSync(stateFile, JSON.stringify({ ...readState(), ...patch }, null, 2));
+  } catch (err) {
+    log('could not save state:', err.message);
+  }
+}
+
+// --- Penpot host (one instance reachable under several names) -----------------
+//
+// Penpot keeps the login per host name, and the server builds export download
+// links from its own public URI. Mixing names in one session therefore breaks
+// things, so every Penpot URL is moved onto the one active host.
+
+const hostSwitching = config.penpotHosts.length > 1 && !config.urlFromArgs;
+let activeHost = null;
+let serverPublicOrigin = null;
+
+function findHost(name) {
+  return config.penpotHosts.find((host) => host.name === name) || null;
+}
+
+function applyActiveHost(host) {
+  activeHost = host;
+  config.penpotUrl = host.url;
+}
+
+if (config.penpotHosts.length && !config.urlFromArgs) {
+  applyActiveHost(findHost(readState().host) || config.penpotHosts[0]);
+}
+
+function activeOrigin() {
+  return new URL(config.penpotUrl).origin;
+}
+
+// Moves a URL of any known Penpot host onto the active host; other URLs pass.
+function toActiveUrl(url) {
+  if (!activeHost) return url;
+  try {
+    const u = new URL(url);
+    const target = new URL(config.penpotUrl);
+    if (u.origin === target.origin) return url;
+    if (!config.penpotHosts.some((host) => host.origin === u.origin)) return url;
+    u.protocol = target.protocol;
+    u.host = target.host;
+    return u.href;
+  } catch (_) {
+    return url;
+  }
+}
+
 // --- logging ------------------------------------------------------------------
 
 function log(...args) {
@@ -80,13 +142,9 @@ function log(...args) {
   } catch (_) {}
 }
 
-// --- persisted state (last visited URL) --------------------------------------
-
 function readSavedUrl() {
-  try {
-    const { lastUrl } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    if (lastUrl && isTrustedPenpotUrl(lastUrl)) return lastUrl;
-  } catch (_) {}
+  const { lastUrl } = readState();
+  if (lastUrl && isTrustedPenpotUrl(lastUrl)) return toActiveUrl(lastUrl);
   return config.penpotUrl;
 }
 
@@ -98,13 +156,7 @@ function rememberUrl(url) {
     return;
   }
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      fs.writeFileSync(stateFile, JSON.stringify({ lastUrl: url }, null, 2));
-    } catch (err) {
-      log('could not save state:', err.message);
-    }
-  }, 1000);
+  saveTimer = setTimeout(() => writeState({ lastUrl: url }), 1000);
 }
 
 // --- helpers ------------------------------------------------------------------
@@ -193,7 +245,7 @@ function resolveDocumentUrl(value) {
   const raw = String(value).trim();
   if (!raw) return null;
   try {
-    return new URL(raw).href;
+    return toActiveUrl(new URL(raw).href);
   } catch (_) {}
 
   if (raw.startsWith('/')) return new URL(raw, config.penpotUrl).href;
@@ -233,6 +285,20 @@ function isTrustedOrigin(url) {
   }
 }
 
+// The server's own public URI decides which host export downloads work on.
+function noteServerPublicUri(value) {
+  let origin = null;
+  try {
+    origin = new URL(value).origin;
+  } catch (_) {
+    return;
+  }
+  if (origin === serverPublicOrigin) return;
+  serverPublicOrigin = origin;
+  log(`penpot public URI: ${origin}`);
+  buildMenu();
+}
+
 function installPenpotConfigRewrite(ses) {
   if (ses.__penpotConfigRewriteInstalled) return;
   ses.__penpotConfigRewriteInstalled = true;
@@ -244,6 +310,8 @@ function installPenpotConfigRewrite(ses) {
       try {
         const requestOrigin = new URL(request.url).origin;
         const source = await upstream.text();
+        const match = /var penpotPublicURI = "([^"]*)";/.exec(source);
+        if (match) noteServerPublicUri(match[1]);
         const rewritten = source.replace(
           /var penpotPublicURI = "[^"]*";/g,
           `var penpotPublicURI = ${JSON.stringify(requestOrigin)};`,
@@ -335,10 +403,11 @@ function createWindow(initialUrl, { persistState = true, tabHost = null } = {}) 
       if (kill) {
         try { wc.forcefullyCrashRenderer(); } catch (_) {}
       }
-      const fallbackUrl = initialUrl || readSavedUrl();
-      const url = wc.getURL() || fallbackUrl;
-      if (kill || !isTrustedPenpotUrl(url)) wc.loadURL(isTrustedPenpotUrl(url) ? url : fallbackUrl);
-      else wc.reload();
+      const fallbackUrl = toActiveUrl(initialUrl || readSavedUrl());
+      const url = toActiveUrl(wc.getURL() || fallbackUrl);
+      if (kill || !isTrustedPenpotUrl(url) || url !== wc.getURL()) {
+        wc.loadURL(isTrustedPenpotUrl(url) ? url : fallbackUrl);
+      } else wc.reload();
     },
     async openPlugin() {
       const code = `(() => {
@@ -467,7 +536,7 @@ function createWindow(initialUrl, { persistState = true, tabHost = null } = {}) 
   }
 
   wc.setWindowOpenHandler(({ url }) => {
-    if (isTrustedPenpotUrl(url)) wc.loadURL(url);
+    if (isTrustedPenpotUrl(url)) wc.loadURL(toActiveUrl(url));
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -478,6 +547,12 @@ function createWindow(initialUrl, { persistState = true, tabHost = null } = {}) 
     controller.updateTitle();
   });
 
+  wc.on('will-navigate', (event, url) => {
+    const target = toActiveUrl(url);
+    if (target === url) return;
+    event.preventDefault();
+    wc.loadURL(target);
+  });
   wc.on('did-start-loading', () => { state.loadStartedAt = Date.now(); });
   wc.on('did-stop-loading', () => { state.loadStartedAt = 0; });
   wc.on('did-navigate', (_e, url) => { if (persistState) rememberUrl(url); });
@@ -510,7 +585,7 @@ function createWindow(initialUrl, { persistState = true, tabHost = null } = {}) 
     windowControllers.delete(controller);
   });
 
-  wc.loadURL(initialUrl || readSavedUrl());
+  wc.loadURL(toActiveUrl(initialUrl || readSavedUrl()));
   state.heartbeatTimer = setInterval(() => controller.heartbeat(), config.heartbeatIntervalMs);
   return controller;
 }
@@ -544,10 +619,47 @@ function showStatus(controller = getFocusedController()) {
     `MCP server reachable: ${state.mcp.serverUp === null ? 'not checked yet' : state.mcp.serverUp}`,
     `Auto-recover MCP: ${state.autoRecoverMcp}`,
     '',
+    `Penpot host: ${activeHost ? `${activeHost.name} (${activeHost.origin})` : activeOrigin()}`,
+    `Server public URI: ${serverPublicOrigin || 'not seen yet'}`,
     `Config: ${config.configFile}`,
     `Log: ${logFile}`,
   ];
   dialog.showMessageBox(win, { type: 'info', message: 'Penpot Awaker status', detail: lines.join('\n') });
+}
+
+function switchHost(name) {
+  const host = findHost(name);
+  if (!host || host === activeHost) return;
+  applyActiveHost(host);
+  writeState({ host: host.name });
+  log(`penpot host: ${host.name} (${host.origin})`);
+  for (const controller of windowControllers) {
+    const { win } = controller;
+    if (!win || win.isDestroyed()) continue;
+    const current = win.webContents.getURL();
+    controller.state.lastReloadAt = 0;
+    win.webContents.loadURL(isTrustedPenpotUrl(current) ? toActiveUrl(current) : config.penpotUrl);
+  }
+  buildMenu();
+}
+
+function hostMenuLabel(host) {
+  const label = `${host.name} — ${new URL(host.url).host}`;
+  if (serverPublicOrigin && host.origin !== serverPublicOrigin) return `${label} (export unavailable)`;
+  return label;
+}
+
+function hostMenu() {
+  if (!hostSwitching) return [];
+  return [{
+    label: 'Penpot Host',
+    submenu: config.penpotHosts.map((host) => ({
+      label: hostMenuLabel(host),
+      type: 'radio',
+      checked: host === activeHost,
+      click: () => switchHost(host.name),
+    })),
+  }, { type: 'separator' }];
 }
 
 function buildMenu() {
@@ -562,6 +674,7 @@ function buildMenu() {
       submenu: [
         { label: 'Status…', click: () => showStatus() },
         { type: 'separator' },
+        ...hostMenu(),
         {
           label: 'Reload Penpot Now',
           click: () => {
@@ -653,7 +766,7 @@ app.whenReady().then(() => {
     ? requestedLaunchUrls
     : (defaultLaunchUrls.length ? defaultLaunchUrls : [readSavedUrl()]);
   openDocumentWindows(launchUrls);
-  log(`started; penpot=${config.penpotUrl} plugin=${config.mcpPluginManifestUrl} ws=${config.mcpWebSocketUrl}`);
+  log(`started; penpot=${config.penpotUrl}${activeHost ? ` host=${activeHost.name}` : ''} plugin=${config.mcpPluginManifestUrl} ws=${config.mcpWebSocketUrl}`);
   if (requestedLaunchUrls.length > 1) log(`opening ${requestedLaunchUrls.length} Penpot documents in one app instance`);
   if (config.penpotAllowedOrigins.length > 1) log(`trusted penpot origins: ${config.penpotAllowedOrigins.join(', ')}`);
 });
